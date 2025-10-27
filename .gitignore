@@ -1,0 +1,14 @@
+# Dépendances Node.js (peuvent toujours être réinstallées avec npm install)
+node_modules
+
+# Fichier des variables d'environnement (contient des secrets !)
+.env
+
+# Fichiers de log npm (générés parfois en cas d'erreur)
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Fichiers système (macOS, Windows)
+.DS_Store
+Thumbs.db
