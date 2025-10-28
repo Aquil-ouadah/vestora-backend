@@ -16,6 +16,26 @@ const QRCode = require("qrcode");
 // Importe notre middleware personnalisé depuis le dossier parent 'middleware' pour vérifier l'authentification JWT.
 const authMiddleware = require("../middleware/auth");
 
+// -- Configuration Nodemailer avec Ethereal (pour le test) ---
+const crypto = require("crypto"); // Nécessaire aussi pour générer le token
+const nodemailer = require("nodemailer");
+let transporter;
+async function configureEmailTransport() {
+  let testAccount = await nodemailer.createTestAccount();
+  console.log('--- Compte Ethereal prêt ---');
+  console.log('Utilisateur:', testAccount.user); // Notez ces identifiants
+  console.log('Mot de passe:', testAccount.pass); // Notez ces identifiants
+  console.log('Consultez les emails sur [https://ethereal.email/login](https://ethereal.email/login)');
+  console.log('---------------------------');
+  transporter = nodemailer.createTransport({
+    host: "smtp.ethereal.email", port: 587, secure: false,
+    auth: { user: testAccount.user, pass: testAccount.pass },
+  });
+}
+configureEmailTransport().catch(console.error);
+// --- Fin Configuration Nodemailer ---
+
+
 // --- PARTIE 2 : INITIALISATION ---
 // Crée une nouvelle instance de Router pour définir les routes spécifiques à l'authentification.
 const router = express.Router();
@@ -261,6 +281,131 @@ router.post("/verify-2fa", authMiddleware, async (req, res) => {
     console.error("Erreur lors de la vérification 2FA:", err);
     // Renvoie une erreur 500.
     res.status(500).json({ error: "Une erreur est survenue sur le serveur lors de la vérification 2FA." });
+  }
+});
+
+// --- ROUTE SÉCURISÉE POUR DEMANDER LA RÉINITIALISATION DE MOT DE PASSE ---
+router.post("/forgot-password", async (req, res) => {
+  const { email } = req.body;
+  if (!email) { return res.status(400).json({ error: "L'adresse email est requise." }); }
+
+  try {
+    // Cherche l'utilisateur par email.
+    const userResult = await pool.query("SELECT id FROM users WHERE email = $1", [email]);
+
+    // Vérifie si l'utilisateur existe.
+    if (userResult.rows.length > 0) {
+      const user = userResult.rows[0];
+      // 1. Génère un token aléatoire sécurisé (pour le lien email).
+      const token = crypto.randomBytes(32).toString("hex");
+      // 2. Hache ce token pour le stockage en base de données.
+      const hashedToken = await bcrypt.hash(token, 10);
+      // 3. Définit l'expiration (1 heure).
+      const expiration = new Date(Date.now() + 3600000);
+
+      // 4. Met à jour l'utilisateur avec le token HACHÉ et l'expiration.
+      await pool.query(
+        "UPDATE users SET reset_token = $1, reset_token_expiration = $2 WHERE id = $3",
+        [hashedToken, expiration, user.id] // Stocke le HASH
+      );
+
+      // 5. Construit le lien avec le token EN CLAIR.
+      const resetLink = `http://localhost:3000/auth/reset-password/${token}`; // Utilise le token EN CLAIR
+
+      // 6. Envoie l'email (vérifie si 'transporter' est prêt).
+      if (transporter) {
+         try { // Ajout d'un try...catch autour de sendMail
+           await transporter.sendMail({
+              from: '"Vestora App - Support" <no-reply@vestora.com>', to: email,
+              subject: "Réinitialisation de votre mot de passe Vestora",
+              text: `Bonjour,\n\nCliquez sur ce lien pour réinitialiser : ${resetLink}\n\nCe lien expirera dans une heure.\n\nL'équipe Vestora`,
+              html: `<p>Bonjour,</p><p>Cliquez sur ce lien pour réinitialiser : <a href="${resetLink}">${resetLink}</a></p><p>Ce lien expirera dans une heure.</p><p>L'équipe Vestora</p>`,
+           });
+           console.log(`Email de réinitialisation (simulé) envoyé à ${email}. Token (clair): ${token}. Consultez Ethereal.`);
+         } catch (emailError) {
+           // Log spécifique si l'envoi d'email échoue
+           console.error(`ERREUR: Échec de l'envoi de l'email à ${email}:`, emailError);
+           // On continue quand même pour renvoyer le message standard (sécurité).
+         }
+      } else {
+         console.error("ERREUR: Le transporteur Nodemailer (Ethereal) n'est pas prêt. Email non envoyé.");
+      }
+    } else {
+      // Si l'utilisateur n'existe PAS, on ne fait rien mais on simule un délai.
+      console.log(`Demande de réinitialisation pour email inexistant: ${email}. Aucune action.`);
+      await new Promise(resolve => setTimeout(resolve, Math.random() * 500 + 200));
+    }
+
+    // 7. Renvoyer TOUJOURS la même réponse de succès pour éviter l'énumération.
+    res.json({ message: "Si un compte est associé à cet email, un lien de réinitialisation a été envoyé." });
+
+  } catch (err) {
+    console.error("Erreur Toplevel /forgot-password:", err);
+    // Même en cas d'erreur interne, renvoyer une réponse vague pourrait être envisagé,
+    // mais une 500 est acceptable ici si l'erreur est grave (ex: DB down).
+    // Cependant, pour maximiser la protection contre l'énumération, on pourrait aussi renvoyer le message standard ici.
+    // Pour l'instant, gardons l'erreur 500 pour le débogage.
+    res.status(500).json({ error: "Une erreur est survenue sur le serveur." });
+  }
+});
+
+// --- ROUTE SÉCURISÉE POUR RÉINITIALISER LE MOT DE PASSE AVEC LE TOKEN ---
+router.post("/reset-password/:token", async (req, res) => {
+  // Récupère le token EN CLAIR depuis les paramètres de l'URL.
+  const { token } = req.params;
+  // Récupère le nouveau mot de passe depuis le corps de la requête.
+  const { newPassword } = req.body;
+
+  // Valide la présence et la robustesse du nouveau mot de passe.
+  if (!newPassword) { return res.status(400).json({ error: "Le nouveau mot de passe est requis." }); }
+  const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{12,}$/;
+  if (!passwordRegex.test(newPassword)) { return res.status(400).json({ error: "Le nouveau mot de passe est trop faible." }); }
+
+  // Démarre le bloc try...catch.
+  try {
+    // --- Vérification Sécurisée du Token (Comparaison de Hashs) ---
+    // 1. Récupère tous les utilisateurs qui ont un token de réinitialisation non expiré.
+    const potentialUsers = await pool.query(
+      "SELECT id, reset_token FROM users WHERE reset_token IS NOT NULL AND reset_token_expiration > NOW()"
+    );
+
+    let userFound = null;
+    // 2. Boucle sur ces utilisateurs potentiels.
+    for (const potentialUser of potentialUsers.rows) {
+      // 3. Pour chaque utilisateur, compare le token reçu (en clair) avec le HASH stocké.
+      const isTokenValid = await bcrypt.compare(token, potentialUser.reset_token);
+      // Si la comparaison réussit...
+      if (isTokenValid) {
+        // ...on a trouvé le bon utilisateur !
+        userFound = potentialUser;
+        // On arrête la boucle.
+        break;
+      }
+    }
+
+    // Si aucun utilisateur correspondant n'a été trouvé après la boucle...
+    if (!userFound) {
+      // ...le token est invalide ou expiré. On renvoie une erreur 400.
+      return res.status(400).json({ error: "Le lien de réinitialisation est invalide ou a expiré." });
+    }
+    // --- Fin de la Vérification Sécurisée ---
+
+    // 4. Hache le nouveau mot de passe fourni.
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+    // 5. Met à jour le mot de passe de l'utilisateur trouvé et efface les champs de réinitialisation.
+    await pool.query(
+      "UPDATE users SET password = $1, reset_token = NULL, reset_token_expiration = NULL WHERE id = $2",
+      [hashedPassword, userFound.id]
+    );
+
+    // 6. Renvoie une réponse de succès.
+    res.json({ message: "Votre mot de passe a été réinitialisé avec succès." });
+
+  // Gestion des erreurs générales.
+  } catch (err) {
+    console.error("Erreur lors de la réinitialisation (/reset-password):", err);
+    res.status(500).json({ error: "Une erreur est survenue sur le serveur." });
   }
 });
 
