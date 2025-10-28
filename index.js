@@ -17,6 +17,9 @@ require("dotenv").config();
 // La variable "authRoutes" contient maintenant l'ensemble des routes définies dans ce fichier (/register, /login).
 const authRoutes = require("./routes/auth");
 
+// Importe le routeur pour les routes utilisateur
+const userRoutes = require("./routes/user");
+
 
 // --- PARTIE 2 : CRÉATION DE L'INSTANCE DE L'APPLICATION ---
 
@@ -45,6 +48,9 @@ app.use(express.json());
 // Par exemple, une requête vers "/auth/register" sera traitée par la route "/register" définie dans le fichier auth.js.
 // C'est une technique fondamentale pour segmenter et organiser la logique de l'application en modules distincts.
 app.use("/auth", authRoutes);
+
+// Monte le routeur utilisateur sur le chemin de base '/user'
+app.use("/user", userRoutes);
 
 
 // --- PARTIE 5 : DÉMARRAGE DU SERVEUR ---
