@@ -25,6 +25,8 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 // --- PARTIE 3 : ROUTE D'INSCRIPTION (/register) ---
 // Définit un tableau de règles de validation pour les données d'inscription.
 const registrationValidationRules = [
+  // Définit une règle pour le champ 'name' : Le nom est requis.
+  body("name").notEmpty().withMessage("Le nom est requis."),
   // Définit une règle pour le champ 'email' : il doit être un email valide.
   body("email").isEmail().withMessage("Veuillez fournir une adresse email valide."),
   // Définit une règle pour le champ 'password' : il doit être un mot de passe robuste (longueur, complexité).
@@ -41,7 +43,7 @@ router.post("/register", registrationValidationRules, async (req, res) => {
     return res.status(400).json({ errors: errors.array() });
   }
   // Extrait 'email' et 'password' de l'objet 'req.body' (données envoyées par le client).
-  const { email, password } = req.body;
+  const { name, email, password } = req.body;
   // Démarre un bloc 'try' pour gérer les erreurs potentielles pendant l'exécution asynchrone.
   try {
     // Hache le mot de passe fourni en utilisant bcrypt (avec 10 tours de salage).
@@ -49,7 +51,7 @@ router.post("/register", registrationValidationRules, async (req, res) => {
     // Exécute une requête SQL pour insérer le nouvel utilisateur dans la base de données.
     // Utilise des paramètres ($1, $2) pour prévenir les injections SQL.
     // RETURNING renvoie les colonnes spécifiées de la ligne nouvellement insérée.
-    const newUser = await pool.query("INSERT INTO users (email, password) VALUES ($1, $2) RETURNING id, email, created_at", [email, hashedPassword]);
+    const newUser = await pool.query("INSERT INTO users (name, email, password) VALUES ($1, $2, $3) RETURNING id, email, created_at", [name, email, hashedPassword]);
     // Renvoie une réponse de succès 201 (Created) avec les informations de l'utilisateur.
     res.status(201).json({ message: "Utilisateur créé avec succès", user: newUser.rows[0] });
   // Si une erreur se produit dans le bloc 'try'...
