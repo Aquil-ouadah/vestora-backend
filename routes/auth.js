@@ -409,6 +409,21 @@ router.post("/reset-password/:token", async (req, res) => {
   }
 });
 
+// --- ROUTE DE DÉCONNEXION ---
+// Définit une route pour gérer les requêtes POST sur '/logout'.
+// Applique le middleware 'authMiddleware' : seul un utilisateur connecté peut se déconnecter.
+router.post("/logout", authMiddleware, (req, res) => {
+  // Pour les JWT stateless (sans état), l'action principale de déconnexion
+  // (supprimer le token) se fait côté client (dans le frontend).
+  // Cette route backend sert simplement à accuser réception de la demande.
+
+  // Dans des systèmes plus complexes (non-MVP), on pourrait ajouter ici
+  // le token à une "blacklist" pour l'invalider immédiatement.
+
+  // Renvoie une réponse de succès 200 (OK) indiquant que la demande est prise en compte.
+  res.status(200).json({ message: "Déconnexion réussie." });
+}); // Fin de la route /logout
+
 // --- PARTIE 7 : EXPORTATION ---
 // Exporte l'objet 'router' pour qu'il puisse être importé et utilisé par 'index.js'.
 module.exports = router;
