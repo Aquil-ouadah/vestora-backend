@@ -310,7 +310,7 @@ router.post("/forgot-password", async (req, res) => {
       );
 
       // 5. Construit le lien avec le token EN CLAIR.
-      const resetLink = `http://localhost:3000/auth/reset-password/${token}`; // Utilise le token EN CLAIR
+      const resetLink = `http://localhost:5173/reset-password/${token}`; // Utilise le token EN CLAIR
 
       // 6. Envoie l'email (vérifie si 'transporter' est prêt).
       if (transporter) {

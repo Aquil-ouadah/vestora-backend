@@ -12,6 +12,9 @@ const express = require("express");
 // Cela permet d'accéder aux variables d'environnement (ex: process.env.DATABASE_URL) de manière sécurisée.
 require("dotenv").config();
 
+// On importe le module 'cors' pour gérer le Cross-Origin Resource Sharing
+const cors = require("cors");
+
 // On importe l'objet Router qui a été exporté depuis notre fichier local 'routes/auth.js'.
 // Le préfixe "./" indique à Node.js de chercher un fichier local et non un module dans le dossier node_modules.
 // La variable "authRoutes" contient maintenant l'ensemble des routes définies dans ce fichier (/register, /login).
@@ -28,6 +31,14 @@ const userRoutes = require("./routes/user");
 // C'est l'objet principal sur lequel nous allons configurer les middlewares, les routes et démarrer le serveur.
 const app = express();
 
+// On configure les options CORS.
+// On autorise spécifiquement notre application frontend (sur localhost:5173)
+// à faire des requêtes à notre backend.
+const corsOptions = {
+  origin: 'http://localhost:5173'
+};
+// On applique le middleware CORS à toutes les requêtes
+app.use(cors(corsOptions)); // <-- Cette ligne plante si 'cors' n'est pas importé
 
 // --- PARTIE 3 : CONFIGURATION DES MIDDLEWARES ---
 // Un middleware est une fonction qui s'exécute pour chaque requête entrante avant que la route finale ne soit atteinte.
