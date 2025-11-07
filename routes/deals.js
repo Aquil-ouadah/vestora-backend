@@ -8,26 +8,18 @@ const path = require('path');
 // Connexion à la BDD
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
-// --- CORRECTION V3 ---
-// On utilise 'dest: uploads/' (comme avant)
+// Configuration de Multer (simple et robuste)
 const upload = multer({ dest: 'uploads/' });
-// --- FIN CORRECTION ---
-
 
 // ---
-// ROUTE 1 : PUBLIER UN NOUVEAU DEAL (Protégée)
+// ROUTE 1 : PUBLIER UN NOUVEAU DEAL (Corrigée)
 // ---
 router.post(
   '/',
   authMiddleware,
-  // --- CORRECTION V3 ---
-  // On remplace upload.array('documents', 5) par upload.any()
-  // C'est un "catch-all" pour déboguer.
-  upload.any(),
-  // --- FIN CORRECTION ---
+  upload.any(), // Utilise .any() pour gérer FormData
   async (req, res) => {
 
-    // Les données texte sont maintenant dans req.body
     const { title, description, valeur_initiale, valeur_actuelle, valeur_finale_prevue } = req.body;
     const userId = req.auth.userId;
 
@@ -49,14 +41,12 @@ router.post(
       const dealResult = await client.query(dealQuery, dealValues);
       const newDealId = dealResult.rows[0].id;
 
-      // 'req.files' sera populé par upload.any()
       if (req.files && req.files.length > 0) {
         const docQuery = `
             INSERT INTO deal_documents (deal_id, file_name, file_url)
             VALUES ($1, $2, $3);
           `;
         for (const file of req.files) {
-          // 'file.filename' est le nom unique, 'file.originalname' est le nom d'origine
           const docValues = [newDealId, file.originalname, file.filename];
           await client.query(docQuery, docValues);
         }
@@ -79,7 +69,94 @@ router.post(
 });
 
 // ---
-// ROUTE 2 : RÉCUPÉRER TOUS LES DEALS (Publique)
+// NOUVEAU : ROUTE POUR VOTER
+// URL: POST /api/deals/:id/vote
+// ---
+// On ajoute 'express.json()' juste pour CETTE route, car elle attend du JSON
+router.post('/:id/vote', authMiddleware, express.json(), async (req, res) => {
+  const dealId = req.params.id;
+  const userId = req.auth.userId;
+  const { vote_type } = req.body; // 1 (like) ou -1 (dislike)
+
+  if (![1, -1].includes(vote_type)) {
+    return res.status(400).json({ error: "Type de vote invalide." });
+  }
+
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+
+    // 1. Vérifier le vote existant
+    const existingVoteResult = await client.query(
+      "SELECT vote_type FROM deal_votes WHERE user_id = $1 AND deal_id = $2",
+      [userId, dealId]
+    );
+
+    if (existingVoteResult.rows.length > 0) {
+      const existingVote = existingVoteResult.rows[0].vote_type;
+      if (existingVote === vote_type) {
+        // Annuler le vote (toggle)
+        await client.query(
+          "DELETE FROM deal_votes WHERE user_id = $1 AND deal_id = $2",
+          [userId, dealId]
+        );
+      } else {
+        // Changer le vote
+        await client.query(
+          "UPDATE deal_votes SET vote_type = $1 WHERE user_id = $2 AND deal_id = $3",
+          [vote_type, userId, dealId]
+        );
+      }
+    } else {
+      // Nouveau vote
+      await client.query(
+        "INSERT INTO deal_votes (user_id, deal_id, vote_type) VALUES ($1, $2, $3)",
+        [userId, dealId, vote_type]
+      );
+    }
+
+    // 2. Recalculer les totaux
+    const countsResult = await client.query(
+      `SELECT
+         COALESCE(SUM(CASE WHEN vote_type = 1 THEN 1 ELSE 0 END), 0) AS likes,
+         COALESCE(SUM(CASE WHEN vote_type = -1 THEN 1 ELSE 0 END), 0) AS dislikes
+       FROM deal_votes
+       WHERE deal_id = $1`,
+      [dealId]
+    );
+    const { likes, dislikes } = countsResult.rows[0];
+
+    // 3. Mettre à jour la table "deals"
+    await client.query(
+      "UPDATE deals SET like_count = $1, dislike_count = $2 WHERE id = $3",
+      [likes, dislikes, dealId]
+    );
+
+    await client.query('COMMIT');
+
+    // 4. Renvoyer les nouveaux totaux au frontend
+    res.status(200).json({ 
+      message: "Vote enregistré", 
+      like_count: likes, 
+      dislike_count: dislikes 
+    });
+
+  } catch (err) {
+    if (client) {
+      await client.query('ROLLBACK');
+    }
+    console.error(`Erreur lors du vote pour le deal ${dealId}:`, err);
+    res.status(500).json({ error: "Erreur serveur lors du vote." });
+  } finally {
+    if (client) {
+      client.release();
+    }
+  }
+});
+
+// ---
+// ROUTE 3 : RÉCUPÉRER TOUS LES DEALS (Inchangée)
 // ---
 router.get('/', async (req, res) => {
   try {
@@ -100,7 +177,7 @@ router.get('/', async (req, res) => {
 });
 
 // ---
-// ROUTE 3 : RÉCUPÉRER UN DEAL SPÉCIFIQUE (Publique)
+// ROUTE 4 : RÉCUPÉRER UN DEAL SPÉCIFIQUE (Inchangée)
 // ---
 router.get('/:id', async (req, res) => {
   const { id } = req.params;
