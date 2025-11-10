@@ -15,9 +15,11 @@ const speakeasy = require("speakeasy");
 const QRCode = require("qrcode");
 // Importe notre middleware personnalisé depuis le dossier parent 'middleware' pour vérifier l'authentification JWT.
 const authMiddleware = require("../middleware/auth");
+// Nécessaire aussi pour générer le token
+const crypto = require("crypto");
 
+/*
 // -- Configuration Nodemailer avec Ethereal (pour le test) ---
-const crypto = require("crypto"); // Nécessaire aussi pour générer le token
 const nodemailer = require("nodemailer");
 let transporter;
 async function configureEmailTransport() {
@@ -34,7 +36,14 @@ async function configureEmailTransport() {
 }
 configureEmailTransport().catch(console.error);
 // --- Fin Configuration Nodemailer ---
+*/
 
+// --- CONFIGURATION SENDGRID ---
+// On importe le module SendGrid Mail
+const sgMail = require('@sendgrid/mail');
+// On définit la clé API (lue depuis ton fichier .env)
+sgMail.setApiKey(process.env.SENDGRID_API_KEY);
+// --- FIN CONFIGURATION SENDGRID ---
 
 // --- PARTIE 2 : INITIALISATION ---
 // Crée une nouvelle instance de Router pour définir les routes spécifiques à l'authentification.
@@ -312,24 +321,34 @@ router.post("/forgot-password", async (req, res) => {
       // 5. Construit le lien avec le token EN CLAIR.
       const resetLink = `http://localhost:5173/reset-password/${token}`; // Utilise le token EN CLAIR
 
-      // 6. Envoie l'email (vérifie si 'transporter' est prêt).
-      if (transporter) {
-         try { // Ajout d'un try...catch autour de sendMail
-           await transporter.sendMail({
-              from: '"Vestora App - Support" <no-reply@vestora.com>', to: email,
-              subject: "Réinitialisation de votre mot de passe Vestora",
-              text: `Bonjour,\n\nCliquez sur ce lien pour réinitialiser : ${resetLink}\n\nCe lien expirera dans une heure.\n\nL'équipe Vestora`,
-              html: `<p>Bonjour,</p><p>Cliquez sur ce lien pour réinitialiser : <a href="${resetLink}">${resetLink}</a></p><p>Ce lien expirera dans une heure.</p><p>L'équipe Vestora</p>`,
-           });
-           console.log(`Email de réinitialisation (simulé) envoyé à ${email}. Token (clair): ${token}. Consultez Ethereal.`);
-         } catch (emailError) {
-           // Log spécifique si l'envoi d'email échoue
-           console.error(`ERREUR: Échec de l'envoi de l'email à ${email}:`, emailError);
-           // On continue quand même pour renvoyer le message standard (sécurité).
-         }
-      } else {
-         console.error("ERREUR: Le transporteur Nodemailer (Ethereal) n'est pas prêt. Email non envoyé.");
-      }
+      // 6. Prépare l'email pour SendGrid
+      const msg = {
+        to: email, // L'email du destinataire (celui de req.body)
+        
+        // !!!!!!! ACTION REQUISE !!!!!!!
+        // REMPLACE CET EMAIL PAR TON "SENDER" VÉRIFIÉ SUR SENDGRID
+        from: 'supp.vestora@gmail.com', 
+        // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+        subject: "Réinitialisation de votre mot de passe Vestora",
+        text: `Bonjour,\n\nCliquez sur ce lien pour réinitialiser : ${resetLink}\n\nCe lien expirera dans une heure.\n\nL'équipe Vestora`,
+        html: `<p>Bonjour,</p><p>Cliquez sur ce lien pour réinitialiser : <a href="${resetLink}">${resetLink}</a></p><p>Ce lien expirera dans une heure.</p><p>L'équipe Vestora</p>`,
+      };
+
+      // 7. Envoie l'email avec SendGrid
+      try {
+        await sgMail.send(msg); // <--- On utilise sgMail
+        console.log(`Email de réinitialisation (SendGrid) envoyé à ${email}.`);
+      } catch (emailError) {
+        // Affiche l'erreur détaillée de SendGrid
+        console.error(`ERREUR: Échec de l'envoi de l'email (SendGrid) à ${email}:`);
+        if (emailError.response) {
+          console.error(emailError.response.body);
+        } else {
+          console.error(emailError);
+        }
+        // On continue quand même pour renvoyer le message standard (sécurité).
+      }
     } else {
       // Si l'utilisateur n'existe PAS, on ne fait rien mais on simule un délai.
       console.log(`Demande de réinitialisation pour email inexistant: ${email}. Aucune action.`);
