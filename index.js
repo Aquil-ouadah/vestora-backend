@@ -13,9 +13,23 @@ const dealRoutes = require('./routes/deals');
 const app = express();
 
 // --- PARTIE 3 : CONFIGURATION DES MIDDLEWARES ---
+// On définit les origines autorisées
+const allowedOrigins = [
+  'http://localhost:5173', // Pour ton navigateur web (npm run dev)
+  'http://localhost'      // Pour ton simulateur Android (Capacitor)
+];
+
 const corsOptions = {
-  origin: 'http://localhost:5173' // Ton frontend
+  origin: function (origin, callback) {
+    // Autorise les requêtes sans origine (comme Postman) ou si l'origine est dans la liste
+    if (!origin || allowedOrigins.indexOf(origin) !== -1) {
+      callback(null, true);
+    } else {
+      callback(new Error('Origine non autorisée par CORS'));
+    }
+  }
 };
+
 app.use(cors(corsOptions));
 
 // --- CORRECTION ---
@@ -41,6 +55,7 @@ app.use("/api/deals", dealRoutes);
 
 // --- PARTIE 5 : DÉMARRAGE DU SERVEUR ---
 const PORT = 3000;
+
 app.listen(PORT, () => {
-  console.log(`Le serveur a démarré et écoute sur le port ${PORT}`);
+  console.log(`Le serveur (Sprint 2) a démarré et écoute sur http:// ${PORT}`);
 });
