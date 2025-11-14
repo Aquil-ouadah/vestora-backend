@@ -4,15 +4,24 @@ const { Pool } = require('pg');
 const authMiddleware = require('../middleware/auth');
 const multer = require('multer');
 const path = require('path');
-const fs = require('fs'); // <-- AJOUT : Pour supprimer les fichiers
+const fs = require('fs');
 
 // Connexion à la BDD
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
-// Configuration de Multer
-const upload = multer({ dest: 'uploads/' });
+// Configuration de Multer (avancée, pour garder les extensions)
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, 'uploads/'); 
+  },
+  filename: (req, file, cb) => {
+    const uniqueName = Date.now() + path.extname(file.originalname);
+    cb(null, uniqueName);
+  }
+});
+const upload = multer({ storage: storage });
 
-// On crée un parser JSON juste pour les routes qui en ont besoin (PUT)
+// Parser JSON pour la route de vote
 const jsonParser = express.json();
 
 // ---
@@ -183,106 +192,68 @@ router.post('/:id/vote', authMiddleware, jsonParser, async (req, res) => {
 
 
 // ---
-// AJOUT - ROUTE 4 : MODIFIER UN DEAL (PUT /:id)
-// (Adaptée à notre nouvelle logique "Ticker")
+// ROUTE 4 : MODIFIER UN DEAL (PUT /:id)
+// (ROUTE SUPPRIMÉE COMME DEMANDÉ)
 // ---
-router.put('/:id', authMiddleware, jsonParser, async (req, res) => {
-  const { id } = req.params;
-  const userId = req.auth.userId;
-  
-  // On ne peut modifier QUE ces 4 champs.
-  // Le ticker, VI et VA sont fixés à la création.
-  const { title, description, valeur_finale_prevue, target_date } = req.body;
 
-  // Validation
-  if (!title) {
-    return res.status(400).json({ error: "Le titre est requis." });
-  }
-
-  try {
-    // 1. Vérifier que l'utilisateur est bien le propriétaire du deal
-    const checkQuery = "SELECT user_id FROM deals WHERE id = $1";
-    const checkResult = await pool.query(checkQuery, [id]);
-
-    if (checkResult.rows.length === 0) {
-      return res.status(404).json({ error: "Deal non trouvé." });
-    }
-    if (checkResult.rows[0].user_id !== userId) {
-      return res.status(403).json({ error: "Action non autorisée. Vous n'êtes pas l'auteur de ce deal." });
-    }
-
-    // 2. Mettre à jour le deal
-    const updateQuery = `
-      UPDATE deals
-      SET title = $1, description = $2, valeur_finale_prevue = $3, target_date = $4
-      WHERE id = $5;
-    `;
-    await pool.query(updateQuery, [title, description, valeur_finale_prevue, target_date, id]);
-
-    res.json({ message: "Deal mis à jour avec succès." });
-
-  } catch (err) {
-    console.error(`Erreur lors de la modification du deal ${id}:`, err);
-    res.status(500).json({ error: "Erreur serveur." });
-  }
-});
 
 // ---
-// AJOUT - ROUTE 5 : SUPPRIMER UN DEAL (DELETE /:id)
+// ROUTE 5 : SUPPRIMER UN DEAL (DELETE /:id)
+// (MODIFIÉE pour être réservée aux ADMINS)
 // ---
 router.delete('/:id', authMiddleware, async (req, res) => {
   const { id } = req.params;
-  const userId = req.auth.userId;
+  // On récupère le statut admin du token (grâce à auth.js et authMiddleware)
+  const isAdmin = req.auth.isAdmin;
+  
   let client; 
 
   try {
-    client = await pool.connect();
-    await client.query('BEGIN'); // Démarre la transaction
+    // --- MODIFICATION ---
+    // 1. Vérifier que l'utilisateur est bien un ADMIN
+    if (!isAdmin) {
+      return res.status(403).json({ error: "Action non autorisée. Seuls les administrateurs peuvent supprimer un deal." });
+    }
+    // --- FIN MODIFICATION ---
 
-    // 1. Vérifier que l'utilisateur est bien le propriétaire du deal
-    const checkQuery = "SELECT user_id FROM deals WHERE id = $1";
+    client = await pool.connect();
+    await client.query('BEGIN'); 
+
+    // 2. Vérifier si le deal existe (sinon on ne peut pas trouver les fichiers)
+    const checkQuery = "SELECT id FROM deals WHERE id = $1";
     const checkResult = await client.query(checkQuery, [id]);
 
     if (checkResult.rows.length === 0) {
-      // Pas besoin de rollback si on ne trouve rien
       return res.status(404).json({ error: "Deal non trouvé." });
     }
-    if (checkResult.rows[0].user_id !== userId) {
-      // Pas besoin de rollback, c'est une erreur d'autorisation
-      return res.status(403).json({ error: "Action non autorisée. Vous n'êtes pas l'auteur de ce deal." });
-    }
 
-    // 2. Récupérer les URLs des fichiers associés pour les supprimer du disque
+    // 3. Récupérer les URLs des fichiers associés pour les supprimer du disque
     const docsQuery = "SELECT file_url FROM deal_documents WHERE deal_id = $1";
     const docsResult = await client.query(docsQuery, [id]);
 
-    // 3. Supprimer les fichiers physiques du dossier 'uploads'
+    // 4. Supprimer les fichiers physiques du dossier 'uploads'
     for (const doc of docsResult.rows) {
       const filePath = path.join(__dirname, '..', 'uploads', doc.file_url);
       
-      // On vérifie si le fichier existe avant de tenter de le supprimer
       if (fs.existsSync(filePath)) {
         fs.unlink(filePath, (err) => {
           if (err) {
-            // Si on ne peut pas supprimer le fichier, on log l'erreur mais on continue
-            // (On ne veut pas bloquer la suppression du deal pour un fichier)
             console.error(`Erreur lors de la suppression du fichier ${filePath}:`, err);
           }
         });
       }
     }
 
-    // 4. Supprimer le deal de la base de données
-    // (Les 'deal_documents' et 'deal_votes' seront supprimés automatiquement grâce à "ON DELETE CASCADE")
+    // 5. Supprimer le deal de la base de données
     const deleteQuery = "DELETE FROM deals WHERE id = $1";
     await client.query(deleteQuery, [id]);
 
-    await client.query('COMMIT'); // Valide la transaction
+    await client.query('COMMIT'); 
     res.json({ message: "Deal et documents associés supprimés avec succès." });
 
   } catch (err) {
     if (client) {
-      await client.query('ROLLBACK'); // Annule la transaction en cas d'erreur
+      await client.query('ROLLBACK'); 
     }
     console.error(`Erreur lors de la suppression du deal ${id}:`, err);
     res.status(500).json({ error: "Erreur serveur." });
@@ -296,7 +267,7 @@ router.delete('/:id', authMiddleware, async (req, res) => {
 
 // ---
 // ROUTE 6 : RÉCUPÉRER UN DEAL SPÉCIFIQUE (GET /:id)
-// (Mise à jour pour être la dernière route, car /:id est un "wildcard")
+// (Inchangée)
 // ---
 router.get('/:id', async (req, res) => {
   const { id } = req.params;
@@ -310,12 +281,10 @@ router.get('/:id', async (req, res) => {
       WHERE deals.id = $1;
     `;
     const dealResult = await pool.query(dealQuery, [id]);
-
     if (dealResult.rows.length === 0) {
       return res.status(404).json({ error: "Deal non trouvé." });
     }
     const deal = dealResult.rows[0];
-
     const docsQuery = `
       SELECT
         file_name,
@@ -324,14 +293,11 @@ router.get('/:id', async (req, res) => {
       WHERE deal_id = $1;
     `;
     const docsResult = await pool.query(docsQuery, [id]);
-
     const response = {
       ...deal,
       documents: docsResult.rows
     };
-
     res.json(response);
-
   } catch (err) {
     console.error(`Erreur lors de la récupération du deal ${id}:`, err);
     res.status(500).json({ error: "Erreur serveur." });
