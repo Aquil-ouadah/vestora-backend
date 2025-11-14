@@ -1,5 +1,5 @@
 // Fichier : vestora-backend/services/stockUpdater.js
-// Mis à jour pour une fréquence plus élevée
+// (Avec la requête SQL corrigée)
 
 const cron = require('node-cron');
 const { Pool } = require('pg');
@@ -12,16 +12,23 @@ async function updateAllStockPrices() {
   console.log('[Cron Job] Démarrage de la mise à jour des prix (Finnhub)...');
   let client;
   let updatedCount = 0;
-  const API_LIMIT = 50; // On met à jour 50 tickers max par cycle
+  const API_LIMIT = 50; 
 
   try {
     client = await pool.connect();
     
+    // --- CORRECTION DE LA REQUÊTE SQL ---
+    // On utilise GROUP BY au lieu de DISTINCT pour pouvoir trier
     const res = await client.query(`
-      SELECT DISTINCT ticker 
-      FROM deals 
-      ORDER BY (SELECT MIN(created_at) FROM deals d2 WHERE d2.ticker = deals.ticker) ASC
+      SELECT 
+        ticker, 
+        MIN(created_at) as oldest_deal_time
+      FROM deals
+      WHERE ticker IS NOT NULL  -- On ignore les deals sans ticker
+      GROUP BY ticker
+      ORDER BY oldest_deal_time ASC
     `);
+    // --- FIN CORRECTION ---
     
     const tickers = res.rows;
     if (tickers.length === 0) {
@@ -47,13 +54,14 @@ async function updateAllStockPrices() {
         console.log(`[Cron Job] ${ticker} mis à jour à ${newPrice}`);
       }
       
-      // Pause de 1.5s pour respecter la limite de 60 appels/min
+      console.log('[Cron Job] Pause de 1.5s pour respecter la limite API...');
       await delay(1500); 
     }
 
     console.log(`[Cron Job] Terminé. ${updatedCount} tickers mis à jour.`);
 
   } catch (err) {
+    // Cette fois, on verra l'erreur SQL ici si elle persiste
     console.error('[Cron Job] Erreur grave lors de la mise à jour des prix:', err);
   } finally {
     if (client) {
@@ -63,11 +71,9 @@ async function updateAllStockPrices() {
 }
 
 function start() {
-  // --- MODIFICATION ---
   // '*/15 * * * *' = "Exécute-moi toutes les 15 minutes"
   cron.schedule('*/15 * * * *', updateAllStockPrices);
   console.log('[Cron Job] Tâche de mise à jour des prix (Finnhub) planifiée (toutes les 15 minutes).');
-  // --- FIN MODIFICATION ---
 }
 
 module.exports = { start };
