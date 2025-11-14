@@ -1,8 +1,7 @@
 // Fichier : vestora-backend/services/priceFetcher.js
-// C'est notre nouveau service unifié pour appeler Finnhub
+// Mis à jour pour récupérer le PRIX et la DEVISE
 
-const axios = require('axios'); // On utilise axios
-const FINNHUB_API_URL = 'https://finnhub.io/api/v1/quote';
+const axios = require('axios');
 const FINNHUB_API_KEY = process.env.FINNHUB_API_KEY;
 
 if (!FINNHUB_API_KEY) {
@@ -10,41 +9,59 @@ if (!FINNHUB_API_KEY) {
 }
 
 /**
- * Interroge l'API Finnhub pour obtenir le prix d'une action.
- * @param {string} ticker Le symbole de l'action (ex: "AAPL")
- * @returns {Promise<number|null>} Le prix, ou null en cas d'échec.
+ * Interroge l'API Finnhub pour obtenir le PRIX
+ * @param {string} ticker Le symbole de l'action
+ * @returns {Promise<number|null>} Le prix, ou null.
  */
 async function fetchStockPrice(ticker) {
-  
+  const url = 'https://finnhub.io/api/v1/quote';
   try {
-    const response = await axios.get(FINNHUB_API_URL, {
-      params: {
-        symbol: ticker,
-        token: FINNHUB_API_KEY
-      }
+    const response = await axios.get(url, {
+      params: { symbol: ticker, token: FINNHUB_API_KEY }
     });
-
     const data = response.data;
-
-    // "c" est la clé pour le "current price" (prix actuel) chez Finnhub
-    // Si le prix est 0, l'action n'existe pas ou n'est pas listée
-    if (!data || data.c === 0) { 
-      console.warn(`[Finnhub] Action non trouvée ou sans prix : ${ticker}`);
+    if (!data || data.c === 0) {
+      console.warn(`[Finnhub /quote] Action non trouvée : ${ticker}`);
       return null;
     }
-    
-    // data.c est le prix actuel (current price)
-    return data.c; // C'est un nombre
-
+    return data.c; // Retourne le prix actuel
   } catch (error) {
-    // Si on dépasse la limite (429)
     if (error.response && error.response.status === 429) {
-      console.warn(`[Finnhub] Limite d'API atteinte pour ${ticker}.`);
+      console.warn(`[Finnhub /quote] Limite d'API atteinte pour ${ticker}.`);
     } else {
-      console.error(`Erreur lors de l'appel à Finnhub pour ${ticker}:`, error.message);
+      console.error(`Erreur /quote Finnhub pour ${ticker}:`, error.message);
     }
-    return null; // On renvoie null pour ne pas planter la boucle
+    return null;
   }
-};
+}
 
-module.exports = { fetchStockPrice };
+/**
+ * NOUVELLE FONCTION
+ * Interroge l'API Finnhub pour obtenir le PROFIL (et la devise)
+ * @param {string} ticker Le symbole de l'action
+ * @returns {Promise<string|null>} La devise (ex: "USD"), ou null.
+ */
+async function fetchStockCurrency(ticker) {
+  const url = 'https://finnhub.io/api/v1/stock/profile2';
+  try {
+    const response = await axios.get(url, {
+      params: { symbol: ticker, token: FINNHUB_API_KEY }
+    });
+    const data = response.data;
+    if (!data || !data.currency) {
+      console.warn(`[Finnhub /profile2] Devise non trouvée : ${ticker}`);
+      return null;
+    }
+    return data.currency; // Retourne ex: "USD"
+  } catch (error) {
+    if (error.response && error.response.status === 429) {
+      console.warn(`[Finnhub /profile2] Limite d'API atteinte pour ${ticker}.`);
+    } else {
+      console.error(`Erreur /profile2 Finnhub pour ${ticker}:`, error.message);
+    }
+    return null;
+  }
+}
+
+// On exporte les deux fonctions
+module.exports = { fetchStockPrice, fetchStockCurrency };

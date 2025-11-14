@@ -1,14 +1,13 @@
 // Fichier : vestora-backend/routes/price.js
-// Nouvelle route pour que le frontend puisse chercher un prix
-// de manière sécurisée (sans exposer la clé API)
+// Mis à jour pour renvoyer le PRIX et la DEVISE
 
 const express = require('express');
 const router = express.Router();
-const { fetchStockPrice } = require('../services/priceFetcher.js');
-const authMiddleware = require('../middleware/auth'); // On protège la route
+// On importe les deux fonctions
+const { fetchStockPrice, fetchStockCurrency } = require('../services/priceFetcher.js');
+const authMiddleware = require('../middleware/auth');
 
 // GET /api/price/AAPL
-// Protégé : seul un utilisateur connecté peut vérifier un prix
 router.get('/:ticker', authMiddleware, async (req, res) => {
   const { ticker } = req.params;
 
@@ -17,14 +16,23 @@ router.get('/:ticker', authMiddleware, async (req, res) => {
   }
   
   try {
-    const price = await fetchStockPrice(ticker);
+    // On appelle les deux API en parallèle pour gagner du temps
+    const [price, currency] = await Promise.all([
+      fetchStockPrice(ticker),
+      fetchStockCurrency(ticker)
+    ]);
     
-    if (price !== null) {
-      res.json({ price: price }); // ex: { price: 123.45 }
-    } else {
-      // Si Finnhub renvoie null (limite atteinte ou action non trouvée)
-      res.status(404).json({ error: "Action non trouvée ou limite d'API atteinte." });
+    // Si l'une ou l'autre échoue, on renvoie une erreur
+    if (price === null || currency === null) {
+      return res.status(404).json({ error: "Action non trouvée ou limite d'API atteinte." });
     }
+    
+    // On renvoie un objet complet
+    res.json({ 
+      price: price,       // ex: 123.45
+      currency: currency  // ex: "USD"
+    }); 
+
   } catch (err) {
     console.error("Erreur dans la route /api/price:", err.message);
     res.status(500).json({ error: "Erreur serveur." });

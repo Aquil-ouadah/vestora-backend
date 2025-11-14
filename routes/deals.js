@@ -9,19 +9,12 @@ const fs = require('fs');
 // Connexion à la BDD
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
-// Configuration de Multer (avancée, pour garder les extensions)
+// Configuration de Multer
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, 'uploads/'); 
-  },
-  filename: (req, file, cb) => {
-    const uniqueName = Date.now() + path.extname(file.originalname);
-    cb(null, uniqueName);
-  }
+  destination: (req, file, cb) => cb(null, 'uploads/'),
+  filename: (req, file, cb) => cb(null, Date.now() + path.extname(file.originalname))
 });
 const upload = multer({ storage: storage });
-
-// Parser JSON pour la route de vote
 const jsonParser = express.json();
 
 // ---
@@ -36,7 +29,7 @@ router.post(
     
     const { 
       title, description, 
-      ticker,
+      ticker, currency,
       valeur_initiale, valeur_actuelle, 
       valeur_finale_prevue,
       target_date
@@ -44,8 +37,8 @@ router.post(
     
     const userId = req.auth.userId; 
 
-    if (!title || !ticker || !valeur_initiale || !valeur_actuelle) {
-      return res.status(400).json({ error: "Le titre, le ticker, la VI et la VA sont requis." });
+    if (!title || !ticker || !valeur_initiale || !valeur_actuelle || !currency) {
+      return res.status(400).json({ error: "Données manquantes (titre, ticker, VI, VA, devise)." });
     }
 
     let client; 
@@ -54,11 +47,11 @@ router.post(
       await client.query('BEGIN');
 
       const dealQuery = `
-        INSERT INTO deals (user_id, title, description, ticker, valeur_initiale, valeur_actuelle, valeur_finale_prevue, target_date)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        INSERT INTO deals (user_id, title, description, ticker, currency, valeur_initiale, valeur_actuelle, valeur_finale_prevue, target_date)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         RETURNING id;
       `;
-      const dealValues = [userId, title, description, ticker, valeur_initiale, valeur_actuelle, valeur_finale_prevue, target_date];
+      const dealValues = [userId, title, description, ticker, currency, valeur_initiale, valeur_actuelle, valeur_finale_prevue, target_date];
       
       const dealResult = await client.query(dealQuery, dealValues);
       const newDealId = dealResult.rows[0].id;
@@ -91,50 +84,68 @@ router.post(
 });
 
 // ---
-// ROUTE 2 : RÉCUPÉRER TOUS LES DEALS (GET /)
-// (Inchangée)
+// MODIFICATION - ROUTE 2 : RÉCUPÉRER TOUS LES DEALS (avec recherche)
 // ---
 router.get('/', async (req, res) => {
   try {
-    const query = `
+    // On récupère le terme de recherche (ex: /api/deals?search=tesla)
+    const { search } = req.query;
+
+    // On commence la requête de base
+    let query = `
       SELECT
         deals.*,
         users.name as author_name
       FROM deals
       JOIN users ON deals.user_id = users.id
-      ORDER BY deals.created_at DESC;
     `;
-    const result = await pool.query(query);
+
+    const queryParams = [];
+
+    // Si un terme de recherche est fourni
+    if (search) {
+      // On ajoute une condition WHERE.
+      // 'ILIKE' est insensible à la casse (majuscule/minuscule)
+      // On cherche dans le titre, la description, OU le ticker
+      query += ` WHERE (deals.title ILIKE $1 OR deals.description ILIKE $1 OR deals.ticker ILIKE $1) `;
+      queryParams.push(`%${search}%`);
+    }
+
+    // On ajoute le tri à la fin
+    query += ` ORDER BY deals.created_at DESC; `;
+
+    // On exécute la requête (avec ou sans paramètres)
+    const result = await pool.query(query, queryParams);
     res.json(result.rows);
+
   } catch (err) {
     console.error("Erreur lors de la récupération des deals:", err);
     res.status(500).json({ error: "Erreur serveur." });
   }
 });
+// --- FIN MODIFICATION ---
+
 
 // ---
 // ROUTE 3 : VOTER POUR UN DEAL (POST /:id/vote)
 // (Inchangée)
 // ---
 router.post('/:id/vote', authMiddleware, jsonParser, async (req, res) => {
+  // ... (code de vote existant, inchangé) ...
   const dealId = req.params.id;
   const userId = req.auth.userId;
   const { vote_type } = req.body; 
-
   if (![1, -1].includes(vote_type)) {
     return res.status(400).json({ error: "Type de vote invalide." });
   }
-
   let client;
   try {
     client = await pool.connect();
     await client.query('BEGIN');
-
     const existingVoteResult = await client.query(
       "SELECT vote_type FROM deal_votes WHERE user_id = $1 AND deal_id = $2",
       [userId, dealId]
     );
-
     if (existingVoteResult.rows.length > 0) {
       const existingVote = existingVoteResult.rows[0].vote_type;
       if (existingVote === vote_type) {
@@ -154,7 +165,6 @@ router.post('/:id/vote', authMiddleware, jsonParser, async (req, res) => {
         [userId, dealId, vote_type]
       );
     }
-
     const countsResult = await client.query(
       `SELECT
          COALESCE(SUM(CASE WHEN vote_type = 1 THEN 1 ELSE 0 END), 0) AS likes,
@@ -164,19 +174,16 @@ router.post('/:id/vote', authMiddleware, jsonParser, async (req, res) => {
       [dealId]
     );
     const { likes, dislikes } = countsResult.rows[0];
-
     await client.query(
       "UPDATE deals SET like_count = $1, dislike_count = $2 WHERE id = $3",
       [likes, dislikes, dealId]
     );
-
     await client.query('COMMIT');
     res.status(200).json({ 
       message: "Vote enregistré", 
       like_count: likes, 
       dislike_count: dislikes 
     });
-
   } catch (err) {
     if (client) {
       await client.query('ROLLBACK');
@@ -190,51 +197,30 @@ router.post('/:id/vote', authMiddleware, jsonParser, async (req, res) => {
   }
 });
 
-
-// ---
-// ROUTE 4 : MODIFIER UN DEAL (PUT /:id)
-// (ROUTE SUPPRIMÉE COMME DEMANDÉ)
-// ---
-
-
 // ---
 // ROUTE 5 : SUPPRIMER UN DEAL (DELETE /:id)
-// (MODIFIÉE pour être réservée aux ADMINS)
+// (Inchangée - Admin seulement)
 // ---
 router.delete('/:id', authMiddleware, async (req, res) => {
+  // ... (code de suppression admin existant, inchangé) ...
   const { id } = req.params;
-  // On récupère le statut admin du token (grâce à auth.js et authMiddleware)
   const isAdmin = req.auth.isAdmin;
-  
   let client; 
-
   try {
-    // --- MODIFICATION ---
-    // 1. Vérifier que l'utilisateur est bien un ADMIN
     if (!isAdmin) {
       return res.status(403).json({ error: "Action non autorisée. Seuls les administrateurs peuvent supprimer un deal." });
     }
-    // --- FIN MODIFICATION ---
-
     client = await pool.connect();
     await client.query('BEGIN'); 
-
-    // 2. Vérifier si le deal existe (sinon on ne peut pas trouver les fichiers)
     const checkQuery = "SELECT id FROM deals WHERE id = $1";
     const checkResult = await client.query(checkQuery, [id]);
-
     if (checkResult.rows.length === 0) {
       return res.status(404).json({ error: "Deal non trouvé." });
     }
-
-    // 3. Récupérer les URLs des fichiers associés pour les supprimer du disque
     const docsQuery = "SELECT file_url FROM deal_documents WHERE deal_id = $1";
     const docsResult = await client.query(docsQuery, [id]);
-
-    // 4. Supprimer les fichiers physiques du dossier 'uploads'
     for (const doc of docsResult.rows) {
       const filePath = path.join(__dirname, '..', 'uploads', doc.file_url);
-      
       if (fs.existsSync(filePath)) {
         fs.unlink(filePath, (err) => {
           if (err) {
@@ -243,14 +229,10 @@ router.delete('/:id', authMiddleware, async (req, res) => {
         });
       }
     }
-
-    // 5. Supprimer le deal de la base de données
     const deleteQuery = "DELETE FROM deals WHERE id = $1";
     await client.query(deleteQuery, [id]);
-
     await client.query('COMMIT'); 
     res.json({ message: "Deal et documents associés supprimés avec succès." });
-
   } catch (err) {
     if (client) {
       await client.query('ROLLBACK'); 
@@ -264,12 +246,12 @@ router.delete('/:id', authMiddleware, async (req, res) => {
   }
 });
 
-
 // ---
 // ROUTE 6 : RÉCUPÉRER UN DEAL SPÉCIFIQUE (GET /:id)
 // (Inchangée)
 // ---
 router.get('/:id', async (req, res) => {
+  // ... (code de get deal by id existant, inchangé) ...
   const { id } = req.params;
   try {
     const dealQuery = `
