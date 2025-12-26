@@ -22,10 +22,11 @@ const app = express();
 // Configuration CORS simplifiée pour autoriser l'émulateur Android (10.0.2.2)
 // et Capacitor (capacitor://localhost) sans restrictions en développement.
 app.use(cors({
-    origin: '*', // Autorise tout le monde (PC, Android, iPhone...)
-    methods: ['GET', 'POST', 'PUT', 'DELETE'],
+    origin: ['http://localhost', 'http://localhost:3000'], // On autorise l'origine de l'app Android
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization']
-})); 
+}));
 
 // Permet de lire le JSON dans les requêtes
 app.use(express.json());
