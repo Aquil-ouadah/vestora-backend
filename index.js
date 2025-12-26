@@ -1,4 +1,4 @@
-// --- PARTIE 1 : IMPORTATION DES MODULES ("require") ---
+// --- PARTIE 1 : IMPORTATION DES MODULES ("require") ----
 const express = require("express");
 require("dotenv").config();
 const cors = require("cors");
